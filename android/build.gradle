@@ -7,12 +7,9 @@ def reactNativeArchitectures() {
 }
 
 apply plugin: "com.android.library"
-// AGP's built-in Kotlin (classpath in the app's android/build.gradle). The app
-// turns it off for other libraries (android.builtInKotlin=false); kotlin-android
-// would use AGP's obsolete variant API.
-if (project.extensions.findByName("kotlin") == null) {
-  apply plugin: "com.android.built-in-kotlin"
-}
+// Same Kotlin plugin as the app and other React Native libraries (the app
+// sets android.builtInKotlin=false)
+apply plugin: "org.jetbrains.kotlin.android"
 
 apply from: "../nitrogen/generated/android/bbaudio+autolinking.gradle"
 
@@ -20,14 +17,6 @@ apply plugin: "com.facebook.react"
 
 android {
   namespace = "com.margelo.nitro.bbaudio"
-
-  // Built-in Kotlin compiles only `kotlin` source dirs; the generated gradle
-  // adds the Nitrogen sources to `java`
-  sourceSets {
-    main {
-      kotlin.srcDirs += ["${projectDir}/../nitrogen/generated/android/kotlin"]
-    }
-  }
 
   compileSdk = rootProject.ext.compileSdkVersion
   ndkVersion = rootProject.ext.ndkVersion
