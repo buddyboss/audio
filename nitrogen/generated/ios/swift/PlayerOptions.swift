@@ -18,12 +18,25 @@ public extension PlayerOptions {
   /**
    * Create a new instance of `PlayerOptions`.
    */
-  init(backgroundPlayback: Bool) {
-    self.init(backgroundPlayback)
+  init(backgroundPlayback: Bool?) {
+    self.init({ () -> bridge.std__optional_bool_ in
+      if let __unwrappedValue = backgroundPlayback {
+        return bridge.create_std__optional_bool_(__unwrappedValue)
+      } else {
+        return .init()
+      }
+    }())
   }
 
   @inline(__always)
-  var backgroundPlayback: Bool {
-    return self.__backgroundPlayback
+  var backgroundPlayback: Bool? {
+    return { () -> Bool? in
+      if bridge.has_value_std__optional_bool_(self.__backgroundPlayback) {
+        let __unwrapped = bridge.get_std__optional_bool_(self.__backgroundPlayback)
+        return __unwrapped
+      } else {
+        return nil
+      }
+    }()
   }
 }

@@ -7,7 +7,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 
 /**
- * Background playback (configure(true) only): wraps AudioEngine's player in a
+ * Background playback only: wraps AudioEngine's player in a
  * MediaSession. Media3 then shows the media notification and lock-screen
  * controls, and runs the service in the foreground while playing, so audio
  * goes on with the app in the background and after it is swiped away.

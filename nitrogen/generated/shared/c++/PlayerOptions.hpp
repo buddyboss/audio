@@ -30,7 +30,7 @@
 
 
 
-
+#include <optional>
 
 namespace margelo::nitro::bbaudio {
 
@@ -39,11 +39,11 @@ namespace margelo::nitro::bbaudio {
    */
   struct PlayerOptions final {
   public:
-    bool backgroundPlayback     SWIFT_PRIVATE;
+    std::optional<bool> backgroundPlayback     SWIFT_PRIVATE;
 
   public:
     PlayerOptions() = default;
-    explicit PlayerOptions(bool backgroundPlayback): backgroundPlayback(backgroundPlayback) {}
+    explicit PlayerOptions(std::optional<bool> backgroundPlayback): backgroundPlayback(backgroundPlayback) {}
 
   public:
     friend bool operator==(const PlayerOptions& lhs, const PlayerOptions& rhs) = default;
@@ -59,12 +59,12 @@ namespace margelo::nitro {
     static inline margelo::nitro::bbaudio::PlayerOptions fromJSI(jsi::Runtime& runtime, const jsi::Value& arg) {
       jsi::Object obj = arg.asObject(runtime);
       return margelo::nitro::bbaudio::PlayerOptions(
-        JSIConverter<bool>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "backgroundPlayback")))
+        JSIConverter<std::optional<bool>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "backgroundPlayback")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::bbaudio::PlayerOptions& arg) {
       jsi::Object obj(runtime);
-      obj.setProperty(runtime, PropNameIDCache::get(runtime, "backgroundPlayback"), JSIConverter<bool>::toJSI(runtime, arg.backgroundPlayback));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "backgroundPlayback"), JSIConverter<std::optional<bool>>::toJSI(runtime, arg.backgroundPlayback));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -75,7 +75,7 @@ namespace margelo::nitro {
       if (!nitro::isPlainObject(runtime, obj)) {
         return false;
       }
-      if (!JSIConverter<bool>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "backgroundPlayback")))) return false;
+      if (!JSIConverter<std::optional<bool>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "backgroundPlayback")))) return false;
       return true;
     }
   };

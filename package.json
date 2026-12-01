@@ -1,6 +1,6 @@
 {
 	"name": "bb-audio-player",
-	"version": "1.0.1",
+	"version": "1.1.0",
 	"private": true,
 	"description": "In-house audio player for BuddyBoss App audio blocks (Nitro module).",
 	"main": "src/index.ts",
@@ -26,6 +26,7 @@
 		"codegen": "nitrogen --logLevel=\"debug\""
 	},
 	"peerDependencies": {
+		"react": "*",
 		"react-native": "*",
 		"react-native-nitro-modules": ">=0.36.0"
 	},

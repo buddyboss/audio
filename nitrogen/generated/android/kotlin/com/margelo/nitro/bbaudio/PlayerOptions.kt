@@ -20,7 +20,7 @@ import java.util.Objects
 data class PlayerOptions(
   @DoNotStrip
   @Keep
-  val backgroundPlayback: Boolean
+  val backgroundPlayback: Boolean?
 ) {
   /* primary constructor */
 
@@ -44,7 +44,7 @@ data class PlayerOptions(
     @Keep
     @Suppress("unused")
     @JvmStatic
-    private fun fromCpp(backgroundPlayback: Boolean): PlayerOptions {
+    private fun fromCpp(backgroundPlayback: Boolean?): PlayerOptions {
       return PlayerOptions(backgroundPlayback)
     }
   }

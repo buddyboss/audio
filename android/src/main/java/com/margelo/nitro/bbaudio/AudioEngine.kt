@@ -48,6 +48,10 @@ internal object AudioEngine {
   // Remote skip back / forward (notification, lock screen, headset, car),
   // the same step as the audio block's buttons
   private const val SEEK_STEP_MS = 10_000L
+  // Manifest.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK is API 34+; the
+  // string works on every version
+  private const val FOREGROUND_SERVICE_MEDIA_PLAYBACK =
+    "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
 
   private val main = Handler(Looper.getMainLooper())
   private var player: ExoPlayer? = null
@@ -278,8 +282,24 @@ internal object AudioEngine {
     return if (backgroundPlayback && canWake) C.WAKE_MODE_NETWORK else C.WAKE_MODE_NONE
   }
 
-  fun configure(backgroundPlayback: Boolean) {
-    this.backgroundPlayback = backgroundPlayback
+  // The app build declares background audio (the Play Music setting adds
+  // this permission); without it the playback service cannot start
+  private fun backgroundPlaybackSupported(): Boolean {
+    val context = context() ?: return false
+    return try {
+      val info = context.packageManager.getPackageInfo(
+        context.packageName,
+        PackageManager.GET_PERMISSIONS,
+      )
+      info.requestedPermissions?.contains(FOREGROUND_SERVICE_MEDIA_PLAYBACK) == true
+    } catch (error: PackageManager.NameNotFoundException) {
+      false
+    }
+  }
+
+  /** `requested` null: follow the build; false: off; true: on if supported. */
+  fun configure(requested: Boolean?) {
+    this.backgroundPlayback = requested != false && backgroundPlaybackSupported()
     runOnMain {
       player?.setWakeMode(wakeMode())
       updateInAppSession()

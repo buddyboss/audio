@@ -10,7 +10,7 @@
 #include <fbjni/fbjni.h>
 #include "PlayerOptions.hpp"
 
-
+#include <optional>
 
 namespace margelo::nitro::bbaudio {
 
@@ -31,10 +31,10 @@ namespace margelo::nitro::bbaudio {
     [[nodiscard]]
     PlayerOptions toCpp() const {
       static const auto clazz = javaClassStatic();
-      static const auto fieldBackgroundPlayback = clazz->getField<jboolean>("backgroundPlayback");
-      jboolean backgroundPlayback = this->getFieldValue(fieldBackgroundPlayback);
+      static const auto fieldBackgroundPlayback = clazz->getField<jni::JBoolean>("backgroundPlayback");
+      jni::local_ref<jni::JBoolean> backgroundPlayback = this->getFieldValue(fieldBackgroundPlayback);
       return PlayerOptions(
-        static_cast<bool>(backgroundPlayback)
+        backgroundPlayback != nullptr ? std::make_optional(static_cast<bool>(backgroundPlayback->value())) : std::nullopt
       );
     }
 
@@ -44,12 +44,12 @@ namespace margelo::nitro::bbaudio {
      */
     [[maybe_unused]]
     static jni::local_ref<JPlayerOptions::javaobject> fromCpp(const PlayerOptions& value) {
-      using JSignature = JPlayerOptions(jboolean);
+      using JSignature = JPlayerOptions(jni::alias_ref<jni::JBoolean>);
       static const auto clazz = javaClassStatic();
       static const auto create = clazz->getStaticMethod<JSignature>("fromCpp");
       return create(
         clazz,
-        value.backgroundPlayback
+        value.backgroundPlayback.has_value() ? jni::JBoolean::valueOf(value.backgroundPlayback.value()) : nullptr
       );
     }
   };

@@ -21,19 +21,9 @@ Pod::Spec.new do |s|
 
   s.frameworks = "AVFoundation", "MediaPlayer"
 
-  s.pod_target_xcconfig = {
-    "HEADER_SEARCH_PATHS" => [
-      "${PODS_ROOT}/RCT-Folly",
-    ],
-    "GCC_PREPROCESSOR_DEFINITIONS" => "$(inherited) FOLLY_NO_CONFIG FOLLY_CFG_NO_COROUTINES",
-    "OTHER_CPLUSPLUSFLAGS" => "-DFOLLY_NO_CONFIG -DFOLLY_MOBILE=1 -DFOLLY_USE_LIBCPP=1",
-  }
-
-  s.dependency "React-jsi"
-  s.dependency "React-callinvoker"
-
   load "nitrogen/generated/ios/BBAudioPlayer+autolinking.rb"
   add_nitrogen_files(s)
 
+  # New Architecture only: React Native's own dependencies and flags
   install_modules_dependencies(s)
 end

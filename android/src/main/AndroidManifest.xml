@@ -1,10 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application>
-        <!-- Background playback only (setupPlayer({backgroundPlayback: true})). Its
-             FOREGROUND_SERVICE / FOREGROUND_SERVICE_MEDIA_PLAYBACK permissions
-             are added by the app build only with background audio
-             (scripts/patches); without them it is never started. -->
+        <!-- Background playback only. Its FOREGROUND_SERVICE /
+             FOREGROUND_SERVICE_MEDIA_PLAYBACK permissions are added by the app
+             build only with background audio (scripts/patches); the player
+             turns background playback on only when they are declared. -->
         <service
             android:name="com.margelo.nitro.bbaudio.AudioPlaybackService"
             android:exported="false"

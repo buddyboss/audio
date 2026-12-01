@@ -106,7 +106,16 @@ final class AudioEngine {
   // Remote controls (headset, Bluetooth, car, Control Center) always work
   // while audio plays; background playback adds Now Playing on the lock
   // screen, where the app keeps playing
-  func configure(backgroundPlayback: Bool) {
+  // The app build declares background audio (the Play Music setting adds
+  // "audio" to UIBackgroundModes); without it iOS suspends playback
+  private static var backgroundPlaybackSupported: Bool {
+    let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
+    return modes?.contains("audio") == true
+  }
+
+  /// `requested` nil: follow the build; false: off; true: on if supported.
+  func configure(backgroundPlayback requested: Bool?) {
+    let backgroundPlayback = requested != false && AudioEngine.backgroundPlaybackSupported
     onMain {
       self.backgroundPlayback = backgroundPlayback
       self.setUpRemoteCommands()

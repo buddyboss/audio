@@ -45,8 +45,13 @@ export interface PlayerOptions {
 	 * Background playback (the Play Music setting): keep playing with the app
 	 * in the background and after it is swiped away, with notification and
 	 * lock-screen controls. Off: an in-app player only, no service.
+	 *
+	 * Leave it out to follow the build: on when the app declares background
+	 * audio (iOS: "audio" in UIBackgroundModes; Android: the
+	 * FOREGROUND_SERVICE_MEDIA_PLAYBACK permission). `false` turns it off;
+	 * `true` has no effect on a build without background audio.
 	 */
-	backgroundPlayback: boolean;
+	backgroundPlayback?: boolean;
 }
 
 /**
@@ -58,7 +63,7 @@ export interface AudioPlayer extends HybridObject<{
 	ios: "swift";
 	android: "kotlin";
 }> {
-	/** Sets the player up (background playback on / off). */
+	/** Sets the player up; call it once, before playing (`setupPlayer({})`). */
 	setupPlayer(options: PlayerOptions): void;
 	/** Replaces the queue with this one track. */
 	load(track: Track, startPosition: number, playWhenReady: boolean): void;
