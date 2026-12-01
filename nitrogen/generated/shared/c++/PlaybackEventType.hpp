@@ -33,7 +33,8 @@ namespace margelo::nitro::bbaudio {
     PLAYBACK_QUEUE_ENDED      SWIFT_NAME(playbackQueueEnded) = 1,
     PLAYBACK_ERROR      SWIFT_NAME(playbackError) = 2,
     PLAYBACK_ACTIVE_TRACK_CHANGED      SWIFT_NAME(playbackActiveTrackChanged) = 3,
-    REMOTE_STOP      SWIFT_NAME(remoteStop) = 4,
+    PLAYBACK_QUEUE_CHANGED      SWIFT_NAME(playbackQueueChanged) = 4,
+    REMOTE_STOP      SWIFT_NAME(remoteStop) = 5,
   } CLOSED_ENUM;
 
 } // namespace margelo::nitro::bbaudio
@@ -50,6 +51,7 @@ namespace margelo::nitro {
         case hashString("playback-queue-ended"): return margelo::nitro::bbaudio::PlaybackEventType::PLAYBACK_QUEUE_ENDED;
         case hashString("playback-error"): return margelo::nitro::bbaudio::PlaybackEventType::PLAYBACK_ERROR;
         case hashString("playback-active-track-changed"): return margelo::nitro::bbaudio::PlaybackEventType::PLAYBACK_ACTIVE_TRACK_CHANGED;
+        case hashString("playback-queue-changed"): return margelo::nitro::bbaudio::PlaybackEventType::PLAYBACK_QUEUE_CHANGED;
         case hashString("remote-stop"): return margelo::nitro::bbaudio::PlaybackEventType::REMOTE_STOP;
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert \"" + unionValue + "\" to enum PlaybackEventType - invalid value!");
@@ -61,6 +63,7 @@ namespace margelo::nitro {
         case margelo::nitro::bbaudio::PlaybackEventType::PLAYBACK_QUEUE_ENDED: return JSIConverter<std::string>::toJSI(runtime, "playback-queue-ended");
         case margelo::nitro::bbaudio::PlaybackEventType::PLAYBACK_ERROR: return JSIConverter<std::string>::toJSI(runtime, "playback-error");
         case margelo::nitro::bbaudio::PlaybackEventType::PLAYBACK_ACTIVE_TRACK_CHANGED: return JSIConverter<std::string>::toJSI(runtime, "playback-active-track-changed");
+        case margelo::nitro::bbaudio::PlaybackEventType::PLAYBACK_QUEUE_CHANGED: return JSIConverter<std::string>::toJSI(runtime, "playback-queue-changed");
         case margelo::nitro::bbaudio::PlaybackEventType::REMOTE_STOP: return JSIConverter<std::string>::toJSI(runtime, "remote-stop");
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert PlaybackEventType to JS - invalid value: "
@@ -77,6 +80,7 @@ namespace margelo::nitro {
         case hashString("playback-queue-ended"):
         case hashString("playback-error"):
         case hashString("playback-active-track-changed"):
+        case hashString("playback-queue-changed"):
         case hashString("remote-stop"):
           return true;
         default:

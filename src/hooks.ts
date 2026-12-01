@@ -1,10 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import {getAudioPlayer} from "./player";
-import type {
-	PlaybackEvent,
-	PlaybackEventType,
-	Track,
-} from "./AudioPlayer.nitro";
+import {PlaybackEventType} from "./events";
+import type {PlaybackEvent, Track} from "./AudioPlayer.nitro";
 
 /**
  * Calls `handler` for each player event of the given types (all types when
@@ -72,17 +69,17 @@ export const usePlaybackState = (): PlaybackStatus => {
 /** Whether playback is on (play pressed), also while buffering. */
 export const useIsPlaying = (): boolean => usePlaybackState().playWhenReady;
 
+// A new current track, or a new / edited / cleared queue
+const TRACK_EVENTS: PlaybackEventType[] = [
+	PlaybackEventType.PlaybackActiveTrackChanged,
+	PlaybackEventType.PlaybackQueueChanged,
+];
+
 /** The current track, or undefined when nothing is loaded. */
 export const useActiveTrack = (): Track | undefined => {
 	const [track, setTrack] = useState(() => getAudioPlayer().activeTrack);
 
-	usePlaybackEvent(
-		[
-			PlaybackEventType.PlaybackActiveTrackChanged,
-			PlaybackEventType.PlaybackState,
-		],
-		() => setTrack(getAudioPlayer().activeTrack),
-	);
+	usePlaybackEvent(TRACK_EVENTS, () => setTrack(getAudioPlayer().activeTrack));
 
 	return track;
 };
@@ -95,13 +92,7 @@ export const useQueue = (): {queue: Track[]; activeTrackIndex: number} => {
 	};
 	const [value, setValue] = useState(read);
 
-	usePlaybackEvent(
-		[
-			PlaybackEventType.PlaybackActiveTrackChanged,
-			PlaybackEventType.PlaybackState,
-		],
-		() => setValue(read()),
-	);
+	usePlaybackEvent(TRACK_EVENTS, () => setValue(read()));
 
 	return value;
 };

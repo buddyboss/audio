@@ -17,7 +17,7 @@ class BBAudioPlayerPackage : BaseReactPackage() {
 
   companion object {
     init {
-      System.loadLibrary("bbaudio")
+      bbaudioOnLoad.initializeNative()
     }
   }
 }

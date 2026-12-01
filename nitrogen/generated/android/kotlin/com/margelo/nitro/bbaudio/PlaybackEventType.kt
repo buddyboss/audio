@@ -20,7 +20,8 @@ enum class PlaybackEventType(@DoNotStrip @Keep val value: Int) {
   PLAYBACK_QUEUE_ENDED(1),
   PLAYBACK_ERROR(2),
   PLAYBACK_ACTIVE_TRACK_CHANGED(3),
-  REMOTE_STOP(4);
+  PLAYBACK_QUEUE_CHANGED(4),
+  REMOTE_STOP(5);
 
   companion object
 }

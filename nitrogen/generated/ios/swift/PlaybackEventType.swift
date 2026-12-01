@@ -25,6 +25,8 @@ public extension PlaybackEventType {
         self = .playbackError
       case "playback-active-track-changed":
         self = .playbackActiveTrackChanged
+      case "playback-queue-changed":
+        self = .playbackQueueChanged
       case "remote-stop":
         self = .remoteStop
       default:
@@ -45,6 +47,8 @@ public extension PlaybackEventType {
         return "playback-error"
       case .playbackActiveTrackChanged:
         return "playback-active-track-changed"
+      case .playbackQueueChanged:
+        return "playback-queue-changed"
       case .remoteStop:
         return "remote-stop"
     }

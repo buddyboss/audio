@@ -54,6 +54,9 @@ namespace margelo::nitro::bbaudio {
         case PlaybackEventType::PLAYBACK_ACTIVE_TRACK_CHANGED:
           static const auto fieldPLAYBACK_ACTIVE_TRACK_CHANGED = clazz->getStaticField<JPlaybackEventType>("PLAYBACK_ACTIVE_TRACK_CHANGED");
           return clazz->getStaticFieldValue(fieldPLAYBACK_ACTIVE_TRACK_CHANGED);
+        case PlaybackEventType::PLAYBACK_QUEUE_CHANGED:
+          static const auto fieldPLAYBACK_QUEUE_CHANGED = clazz->getStaticField<JPlaybackEventType>("PLAYBACK_QUEUE_CHANGED");
+          return clazz->getStaticFieldValue(fieldPLAYBACK_QUEUE_CHANGED);
         case PlaybackEventType::REMOTE_STOP:
           static const auto fieldREMOTE_STOP = clazz->getStaticField<JPlaybackEventType>("REMOTE_STOP");
           return clazz->getStaticFieldValue(fieldREMOTE_STOP);

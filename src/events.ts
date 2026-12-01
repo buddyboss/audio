@@ -10,6 +10,8 @@ export const PlaybackEventType = {
 	PlaybackError: "playback-error",
 	// The next track started, or a skip
 	PlaybackActiveTrackChanged: "playback-active-track-changed",
+	// The queue was set, edited (add, remove, move) or cleared (stop)
+	PlaybackQueueChanged: "playback-queue-changed",
 	// Stop pressed on the notification, lock screen, headset or car
 	RemoteStop: "remote-stop",
 } as const satisfies Record<string, NativeEventType>;

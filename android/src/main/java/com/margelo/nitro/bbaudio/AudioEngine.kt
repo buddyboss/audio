@@ -11,7 +11,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
-import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -20,6 +19,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -115,15 +115,21 @@ internal object AudioEngine {
     if (Looper.myLooper() == Looper.getMainLooper()) safe() else main.post(safe)
   }
 
-  // A JS command: counted as pending until applied, then the snapshot is
-  // refreshed from the player and listeners told
-  private fun command(block: () -> Unit) {
+  /**
+   * A JS command, pending until applied on the main thread; then the snapshot
+   * is refreshed from the player. `intent` runs at once on the calling thread
+   * (JS reads it straight away), after the command counts as pending, so a
+   * progress refresh in between can't overwrite it. `counted`: a playback
+   * command JS counts too (see PlaybackEvent.commandsApplied).
+   */
+  private fun command(counted: Boolean = true, intent: () -> Unit = {}, block: () -> Unit) {
     pendingCommands.incrementAndGet()
+    intent()
     runOnMain {
       try {
         block()
       } finally {
-        appliedCommands.incrementAndGet()
+        if (counted) appliedCommands.incrementAndGet()
         if (pendingCommands.decrementAndGet() == 0) {
           player?.let { updateSnapshot(it) }
         }
@@ -131,22 +137,20 @@ internal object AudioEngine {
     }
   }
 
-  private fun context(): Context? {
-    appContext?.let { return it }
-    return NitroModules.applicationContext?.applicationContext?.also { appContext = it }
-  }
+  private fun context(): Context? =
+    appContext ?: NitroModules.applicationContext?.applicationContext?.also { appContext = it }
 
-  /** The player, created on first use (main thread). */
-  fun player(context: Context): ExoPlayer {
+  /** The player and its remote-control wrapper, created on first use (main thread). */
+  private fun player(context: Context): ExoPlayer {
     player?.let { return it }
-    appContext = appContext ?: context.applicationContext
+    if (appContext == null) appContext = context.applicationContext
     // Files without a seek table (common for MP3) can only be seeked with
     // constant-bitrate seeking; without it a seek is ignored or re-downloads
     // from the start, and the slider jumps back
     val extractors = DefaultExtractorsFactory()
       .setConstantBitrateSeekingEnabled(true)
       .setConstantBitrateSeekingAlwaysEnabled(true)
-    return ExoPlayer.Builder(context.applicationContext)
+    val exoPlayer = ExoPlayer.Builder(context.applicationContext)
       .setMediaSourceFactory(DefaultMediaSourceFactory(context.applicationContext, extractors))
       .setSeekBackIncrementMs(SEEK_STEP_MS)
       .setSeekForwardIncrementMs(SEEK_STEP_MS)
@@ -161,24 +165,15 @@ internal object AudioEngine {
       // Pause when headphones are unplugged
       .setHandleAudioBecomingNoisy(true)
       .build()
-      .also {
-        it.addListener(playerListener)
-        it.setPlaybackSpeed(rate)
-        it.volume = volume
-        it.setWakeMode(wakeMode())
-        player = it
-        updateInAppSession()
-      }
-  }
-
-  /**
-   * The player as remote controls (media sessions) see it: their stop ends
-   * playback in the app too, and without background playback their play is
-   * refused while the app is in the background.
-   */
-  fun remotePlayer(context: Context): Player {
-    remotePlayer?.let { return it }
-    return object : ForwardingPlayer(player(context)) {
+    exoPlayer.addListener(playerListener)
+    exoPlayer.setPlaybackSpeed(rate)
+    exoPlayer.volume = volume
+    player = exoPlayer
+    exoPlayer.setWakeMode(wakeMode())
+    // The player as remote controls (media sessions) see it: their stop ends
+    // playback in the app too, and without background playback their play is
+    // refused while the app is in the background
+    remotePlayer = object : ForwardingPlayer(exoPlayer) {
       override fun play() {
         if (canPlayRemotely()) super.play()
       }
@@ -190,7 +185,15 @@ internal object AudioEngine {
       override fun stop() {
         remoteStop()
       }
-    }.also { remotePlayer = it }
+    }
+    updateInAppSession()
+    return exoPlayer
+  }
+
+  /** The player as media sessions see it (main thread). */
+  fun remotePlayer(context: Context): Player {
+    player(context)
+    return remotePlayer!!
   }
 
   // The session's button layout: skip back / forward 10 seconds around play,
@@ -248,7 +251,7 @@ internal object AudioEngine {
   // player. Without it (playing on after a swipe), stop here.
   private fun remoteStop() {
     if (listeners.isEmpty()) {
-      stop()
+      stop(counted = false)
       return
     }
     player?.pause()
@@ -259,14 +262,14 @@ internal object AudioEngine {
   // AudioPlaybackService has the session); main thread
   private fun updateInAppSession() {
     val context = appContext ?: return
-    if (player == null) return
+    val remotePlayer = remotePlayer ?: return
     if (backgroundPlayback) {
       inAppSession?.release()
       inAppSession = null
       return
     }
     if (inAppSession != null) return
-    val builder = MediaSession.Builder(context, remotePlayer(context))
+    val builder = MediaSession.Builder(context, remotePlayer)
       .setId("bb-audio-player-in-app")
       .setMediaButtonPreferences(buttonPreferences())
     launchIntent(context)?.let { builder.setSessionActivity(it) }
@@ -315,28 +318,30 @@ internal object AudioEngine {
     startIndex: Int,
     startPosition: Double,
     playWhenReady: Boolean,
+    counted: Boolean = true,
   ) {
-    if (sources.isEmpty()) return
+    if (sources.isEmpty()) {
+      if (counted) command {}
+      return
+    }
     val index = startIndex.coerceIn(0, sources.size - 1)
-    this.queue = sources
-    this.currentIndex = index
-    this.source = sources[index]
-    this.position = startPosition
-    this.duration = 0.0
-    this.buffered = 0.0
-    this.playWhenReady = playWhenReady
-    command {
+    command(counted, intent = {
+      queue = sources
+      currentIndex = index
+      source = sources[index]
+      position = startPosition
+      duration = 0.0
+      buffered = 0.0
+      this.playWhenReady = playWhenReady
+    }) {
       val context = context() ?: return@command
       val player = player(context)
-      player.setMediaItems(
-        sources.map(::mediaItem),
-        index,
-        (startPosition * 1000).toLong(),
-      )
+      player.setMediaItems(sources.map(::mediaItem), index, (startPosition * 1000).toLong())
       player.repeatMode = repeatModeFor(sources[index])
       player.prepare()
       player.playWhenReady = playWhenReady
       if (playWhenReady) startServiceIfNeeded(context)
+      emit(PlaybackEventType.PLAYBACK_QUEUE_CHANGED)
     }
   }
 
@@ -347,24 +352,35 @@ internal object AudioEngine {
 
   /** Makes queue[index] current, starting at `initialPosition` seconds. */
   fun skip(index: Int, initialPosition: Double) {
-    if (index !in queue.indices) return
-    position = initialPosition
-    command { player?.seekTo(index, (initialPosition * 1000).toLong()) }
+    if (index !in queue.indices) {
+      command {}
+      return
+    }
+    command(intent = { position = initialPosition }) {
+      player?.seekTo(index, (initialPosition * 1000).toLong())
+    }
   }
+
+  // A queue edit (not counted): the mirror changes at once, the player follows
+  private fun editQueue(edited: List<Track>, block: (ExoPlayer) -> Unit) =
+    command(counted = false, intent = { queue = edited }) {
+      val player = player ?: return@command
+      block(player)
+      syncCurrent(player)
+      emit(PlaybackEventType.PLAYBACK_QUEUE_CHANGED)
+    }
 
   /** Inserts `sources` before `insertBeforeIndex` (-1: at the end). */
   fun add(sources: List<Track>, insertBeforeIndex: Int) {
     if (sources.isEmpty()) return
     // Nothing queued yet: the queue starts with them, paused
     if (queue.isEmpty()) {
-      setQueue(sources, 0, 0.0, false)
+      setQueue(sources, 0, 0.0, false, counted = false)
       return
     }
     val at = if (insertBeforeIndex in 0..queue.size) insertBeforeIndex else queue.size
-    queue = queue.toMutableList().apply { addAll(at, sources) }
-    command {
-      player?.addMediaItems(at, sources.map(::mediaItem))
-      syncCurrent()
+    editQueue(queue.toMutableList().apply { addAll(at, sources) }) {
+      it.addMediaItems(at, sources.map(::mediaItem))
     }
   }
 
@@ -373,71 +389,73 @@ internal object AudioEngine {
     val valid = indexes.filter { it in queue.indices }.distinct().sortedDescending()
     if (valid.isEmpty()) return
     if (valid.size == queue.size) {
-      stop()
+      stop(counted = false)
       return
     }
-    queue = queue.toMutableList().apply { valid.forEach { removeAt(it) } }
-    command {
-      valid.forEach { player?.removeMediaItem(it) }
-      syncCurrent()
+    editQueue(queue.toMutableList().apply { valid.forEach { removeAt(it) } }) { player ->
+      valid.forEach { player.removeMediaItem(it) }
     }
   }
 
   fun move(fromIndex: Int, toIndex: Int) {
     if (fromIndex !in queue.indices || toIndex !in queue.indices || fromIndex == toIndex) return
-    queue = queue.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
-    command {
-      player?.moveMediaItem(fromIndex, toIndex)
-      syncCurrent()
+    editQueue(queue.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }) {
+      it.moveMediaItem(fromIndex, toIndex)
     }
   }
 
   // 0: off, 1: the current track, 2: the queue; -1 (default): per track loop
   @Volatile private var repeatMode = -1
 
-  fun setRepeatMode(mode: Int) {
-    repeatMode = mode
-    command { player?.repeatMode = repeatModeFor(source) }
-  }
+  fun setRepeatMode(mode: Int) =
+    command(counted = false, intent = { repeatMode = mode }) {
+      player?.let { it.repeatMode = repeatModeFor(track(it)) }
+    }
 
-  // An explicit repeat mode wins; otherwise a track with `loop` repeats itself
-  // and the queue plays on
   private fun repeatModeFor(source: Track?) = when (repeatMode) {
+    0 -> Player.REPEAT_MODE_OFF
     1 -> Player.REPEAT_MODE_ONE
     2 -> Player.REPEAT_MODE_ALL
     else -> if (source?.loop == true) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
   }
 
-  // After a queue edit: the current index moved, or (current removed) a new
-  // track is current (main thread)
-  private fun syncCurrent() {
-    val player = player ?: return
+  // The Track a media item was built from
+  private fun track(player: Player): Track? =
+    player.currentMediaItem?.localConfiguration?.tag as? Track
+
+  /**
+   * The player's current track into the mirror, and tells JS when it is a new
+   * one. `transition`: the player moved to another item (the next one
+   * started, or a skip), so another index is a new track even with the same
+   * id; after a queue edit only another id is (the current one was removed).
+   * A repeat of the same item is not a new track.
+   */
+  private fun syncCurrent(player: Player, transition: Boolean = false) {
+    val current = track(player) ?: return
     val index = player.currentMediaItemIndex
-    val current = queue.getOrNull(index)
+    val changed = current.id != source?.id || (transition && index != currentIndex)
     currentIndex = index
-    if (current != null && current.id != source?.id) {
-      source = current
-      player.repeatMode = repeatModeFor(current)
-      emit(PlaybackEventType.PLAYBACK_ACTIVE_TRACK_CHANGED)
+    source = current
+    player.repeatMode = repeatModeFor(current)
+    if (changed) emit(PlaybackEventType.PLAYBACK_ACTIVE_TRACK_CHANGED)
+  }
+
+  fun play() = command(intent = { playWhenReady = true }) {
+    val player = player
+    if (player == null || player.mediaItemCount == 0) {
+      // Nothing loaded: nothing plays
+      playWhenReady = false
+      emit(PlaybackEventType.PLAYBACK_STATE)
+      return@command
     }
+    // Also prepares again after an error, and restarts an ended queue
+    Util.handlePlayButtonAction(player)
+    context()?.let { startServiceIfNeeded(it) }
   }
 
-  fun play() {
-    playWhenReady = true
-    command {
-      val player = player ?: return@command
-      if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
-      player.play()
-      context()?.let { startServiceIfNeeded(it) }
-    }
-  }
+  fun pause() = command(intent = { playWhenReady = false }) { player?.pause() }
 
-  fun pause() {
-    playWhenReady = false
-    command { player?.pause() }
-  }
-
-  fun stop() {
+  fun stop(counted: Boolean = true) = command(counted, intent = {
     source = null
     queue = emptyList()
     currentIndex = 0
@@ -446,17 +464,16 @@ internal object AudioEngine {
     buffered = 0.0
     playWhenReady = false
     buffering = false
-    command {
-      player?.stop()
-      player?.clearMediaItems()
-      serviceStarted = false
-      context()?.let { it.stopService(Intent(it, AudioPlaybackService::class.java)) }
-    }
+  }) {
+    player?.stop()
+    player?.clearMediaItems()
+    serviceStarted = false
+    context()?.let { it.stopService(Intent(it, AudioPlaybackService::class.java)) }
+    emit(PlaybackEventType.PLAYBACK_QUEUE_CHANGED)
   }
 
-  fun seekTo(seconds: Double) {
-    position = seconds
-    command { player?.seekTo((seconds * 1000).toLong()) }
+  fun seekTo(seconds: Double) = command(intent = { position = seconds }) {
+    player?.seekTo((seconds * 1000).toLong())
   }
 
   fun setRate(rate: Double) {
@@ -506,11 +523,13 @@ internal object AudioEngine {
     MediaItem.Builder()
       .setMediaId(source.id)
       .setUri(playableUri(source.url))
+      // Read back by track(): the item knows its Track, whatever the queue
+      .setTag(source)
       .setMediaMetadata(
         MediaMetadata.Builder()
           .setTitle(source.title)
           .setArtist(source.artist)
-          .setArtworkUri(source.artwork?.takeIf { it.isNotEmpty() }?.toUri())
+          .setArtworkUri(source.artwork?.takeIf { it.isNotEmpty() }?.let(Uri::parse))
           .build(),
       )
       .build()
@@ -524,10 +543,10 @@ internal object AudioEngine {
     val context = appContext
     return when {
       url.startsWith("/") -> Uri.fromFile(java.io.File(url))
-      url.startsWith("file:") -> Uri.fromFile(java.io.File(url.toUri().path ?: url))
+      url.startsWith("file:") -> Uri.fromFile(java.io.File(Uri.parse(url).path ?: url))
       !url.contains(":") && !url.contains("/") && context != null ->
-        "android.resource://${context.packageName}/raw/$url".toUri()
-      else -> url.toUri()
+        Uri.parse("android.resource://${context.packageName}/raw/$url")
+      else -> Uri.parse(url)
     }
   }
 
@@ -559,12 +578,17 @@ internal object AudioEngine {
     }
   }
 
+  // Playing or buffering towards playing: not ended, failed or paused
+  private fun isRunning(player: Player) =
+    player.playWhenReady &&
+      (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
+
   // Keeps the snapshot's position current while playing
   private val progressTick = object : Runnable {
     override fun run() {
       val player = player ?: return
       updateSnapshot(player)
-      if (player.playWhenReady) main.postDelayed(this, PROGRESS_INTERVAL_MS)
+      if (isRunning(player)) main.postDelayed(this, PROGRESS_INTERVAL_MS)
     }
   }
 
@@ -582,20 +606,11 @@ internal object AudioEngine {
       ) {
         emit(PlaybackEventType.PLAYBACK_STATE)
         main.removeCallbacks(progressTick)
-        if (player.playWhenReady) main.postDelayed(progressTick, PROGRESS_INTERVAL_MS)
+        if (isRunning(player)) main.postDelayed(progressTick, PROGRESS_INTERVAL_MS)
       }
       // A new current track: the next one started, or a skip (also remote)
       if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
-        val index = player.currentMediaItemIndex
-        val current = queue.getOrNull(index)
-        if (current != null) {
-          // A repeat of the same track (repeat one) is not a new track
-          val changed = index != currentIndex || current.id != source?.id
-          currentIndex = index
-          source = current
-          player.repeatMode = repeatModeFor(current)
-          if (changed) emit(PlaybackEventType.PLAYBACK_ACTIVE_TRACK_CHANGED)
-        }
+        syncCurrent(player, transition = true)
       }
       if (
         events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) &&

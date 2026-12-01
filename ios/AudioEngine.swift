@@ -53,9 +53,14 @@ final class AudioEngine {
   private var timeObserver: Any?
   private var observations: [NSKeyValueObservation] = []
   private var itemObservations: [NSKeyValueObservation] = []
-  private var endObserver: NSObjectProtocol?
-  private var remoteTargets: [(MPRemoteCommand, Any)] = []
+  private var itemObservers: [NSObjectProtocol] = []
+  private var remoteCommandsSet = false
   private var artwork: MPMediaItemArtwork?
+  // Seeks not finished yet: the time observer must not report the old
+  // position meanwhile (the slider would jump back)
+  private var pendingSeeks = 0
+  // Playing when an interruption (a call, Siri) began: resume when it ends
+  private var resumeAfterInterruption = false
 
   private var listeners: [Int: (PlaybackEvent) -> Void] = [:]
   private var nextListenerId = 1
@@ -93,19 +98,20 @@ final class AudioEngine {
     if Thread.isMainThread { block() } else { DispatchQueue.main.async(execute: block) }
   }
 
-  // JS commands applied so far, sent with every event (see commandsApplied)
+  // Playback commands applied so far, sent with every event (see
+  // PlaybackEvent.commandsApplied)
   private var appliedCommands = 0
 
-  private func onCommand(_ block: @escaping () -> Void) {
+  // A playback command. `counted`: sent by JS, which counts it too (once,
+  // also when it changes nothing); remote controls' commands are not. Queue
+  // edits, repeat mode, rate and volume use onMain.
+  private func onCommand(_ counted: Bool, _ block: @escaping () -> Void) {
     onMain {
       block()
-      self.appliedCommands += 1
+      if counted { self.appliedCommands += 1 }
     }
   }
 
-  // Remote controls (headset, Bluetooth, car, Control Center) always work
-  // while audio plays; background playback adds Now Playing on the lock
-  // screen, where the app keeps playing
   // The app build declares background audio (the Play Music setting adds
   // "audio" to UIBackgroundModes); without it iOS suspends playback
   private static var backgroundPlaybackSupported: Bool {
@@ -114,6 +120,9 @@ final class AudioEngine {
   }
 
   /// `requested` nil: follow the build; false: off; true: on if supported.
+  /// Remote controls (headset, Bluetooth, car, Control Center) always work
+  /// while audio plays; background playback adds Now Playing on the lock
+  /// screen, where the app keeps playing.
   func configure(backgroundPlayback requested: Bool?) {
     let backgroundPlayback = requested != false && AudioEngine.backgroundPlaybackSupported
     onMain {
@@ -131,8 +140,13 @@ final class AudioEngine {
 
   /// Plays `sources` in order from `startIndex`; each track plays on into
   /// the next (a track with `loop` repeats itself).
-  func setQueue(sources: [Track], startIndex: Int, startPosition: Double, playWhenReady: Bool) {
-    guard !sources.isEmpty else { return }
+  func setQueue(
+    sources: [Track], startIndex: Int, startPosition: Double, playWhenReady: Bool, counted: Bool = true
+  ) {
+    guard !sources.isEmpty else {
+      onCommand(counted) {}
+      return
+    }
     let index = min(max(startIndex, 0), sources.count - 1)
     update {
       $0 = Snapshot(
@@ -143,13 +157,14 @@ final class AudioEngine {
         currentIndex: index
       )
     }
-    onCommand {
+    onCommand(counted) {
       self.loadItem(at: index, startPosition: startPosition, playWhenReady: playWhenReady)
+      self.emit(.playbackQueueChanged)
     }
   }
 
-  func skipToNext() {
-    onCommand {
+  func skipToNext(counted: Bool = true) {
+    onCommand(counted) {
       let state = self.snapshot
       guard state.currentIndex + 1 < state.queue.count else { return }
       self.moveTo(index: state.currentIndex + 1)
@@ -157,15 +172,13 @@ final class AudioEngine {
   }
 
   /// The previous track, or the start of this one after its first seconds.
-  func skipToPrevious() {
-    onCommand {
+  func skipToPrevious(counted: Bool = true) {
+    onCommand(counted) {
       let state = self.snapshot
       if state.currentIndex > 0 && CMTimeGetSeconds(self.player.currentTime()) < 3 {
         self.moveTo(index: state.currentIndex - 1)
       } else {
         self.player.seek(to: .zero)
-        self.refreshSnapshot()
-        self.updateNowPlaying()
         self.emit(.playbackState)
       }
     }
@@ -173,7 +186,7 @@ final class AudioEngine {
 
   /// Makes queue[index] current, starting at `initialPosition` seconds.
   func skip(index: Int, initialPosition: Double) {
-    onCommand {
+    onCommand(true) {
       guard self.snapshot.queue.indices.contains(index) else { return }
       self.moveTo(index: index, startPosition: initialPosition)
     }
@@ -185,25 +198,27 @@ final class AudioEngine {
     guard !sources.isEmpty else { return }
     if snapshot.queue.isEmpty {
       // Nothing queued yet: the queue starts with them, paused
-      setQueue(sources: sources, startIndex: 0, startPosition: 0, playWhenReady: false)
+      setQueue(sources: sources, startIndex: 0, startPosition: 0, playWhenReady: false, counted: false)
       return
     }
-    onCommand {
+    onMain {
       self.update {
         let at = (0...$0.queue.count).contains(insertBeforeIndex) ? insertBeforeIndex : $0.queue.count
         $0.queue.insert(contentsOf: sources, at: at)
         if at <= $0.currentIndex { $0.currentIndex += sources.count }
       }
+      self.emit(.playbackQueueChanged)
     }
   }
 
   /// Removes the tracks at `indexes`; a removed current track moves on.
   func remove(indexes: [Int]) {
-    onCommand {
+    onMain {
       let state = self.snapshot
       let valid = Array(Set(indexes.filter { state.queue.indices.contains($0) })).sorted(by: >)
       guard !valid.isEmpty else { return }
       if valid.count == state.queue.count {
+        self.update { $0 = Snapshot() }
         self.stopNow()
         return
       }
@@ -219,22 +234,35 @@ final class AudioEngine {
       if removesCurrent {
         self.moveTo(index: index)
       }
+      self.emit(.playbackQueueChanged)
     }
   }
 
   func move(fromIndex: Int, toIndex: Int) {
-    onCommand {
+    onMain {
       let state = self.snapshot
       guard state.queue.indices.contains(fromIndex), state.queue.indices.contains(toIndex),
         fromIndex != toIndex
       else { return }
       var queue = state.queue
       queue.insert(queue.remove(at: fromIndex), at: toIndex)
-      let currentId = state.source?.id
+      // Where the current track ends up (by position, so duplicate ids work)
+      let current = state.currentIndex
+      let index: Int
+      if fromIndex == current {
+        index = toIndex
+      } else if fromIndex < current && current <= toIndex {
+        index = current - 1
+      } else if toIndex <= current && current < fromIndex {
+        index = current + 1
+      } else {
+        index = current
+      }
       self.update {
         $0.queue = queue
-        $0.currentIndex = queue.firstIndex { $0.id == currentId } ?? $0.currentIndex
+        $0.currentIndex = index
       }
+      self.emit(.playbackQueueChanged)
     }
   }
 
@@ -242,7 +270,7 @@ final class AudioEngine {
   private var repeatMode = -1
 
   func setRepeatMode(_ mode: Int) {
-    onCommand { self.repeatMode = mode }
+    onMain { self.repeatMode = mode }
   }
 
   // Whether the current track repeats when it ends
@@ -267,8 +295,6 @@ final class AudioEngine {
     let state = snapshot
     guard state.queue.indices.contains(index) else { return }
     update {
-      $0.currentIndex = index
-      $0.source = state.queue[index]
       $0.position = startPosition
       $0.duration = 0
       $0.buffered = 0
@@ -277,12 +303,19 @@ final class AudioEngine {
     emit(.playbackActiveTrackChanged)
   }
 
-  // Loads queue[index] into the player (main thread)
+  // Loads queue[index] into the player and makes it current (main thread)
   private func loadItem(at index: Int, startPosition: Double, playWhenReady: Bool) {
     let state = snapshot
     guard state.queue.indices.contains(index) else { return }
     let source = state.queue[index]
+    update {
+      $0.currentIndex = index
+      $0.source = source
+    }
     guard let url = AudioEngine.playableURL(source.url) else {
+      // Don't leave the previous track playing under this one's title
+      unloadItem()
+      update { $0.playWhenReady = false }
       emit(.playbackError, message: "Invalid audio URL")
       return
     }
@@ -303,50 +336,61 @@ final class AudioEngine {
     updateNowPlaying()
   }
 
-  func play() {
+  func play(counted: Bool = true) {
     update { $0.playWhenReady = true }
-    onCommand { self.startPlaying() }
+    onCommand(counted) {
+      guard self.player.currentItem != nil else {
+        // Nothing loaded: nothing plays
+        self.update { $0.playWhenReady = false }
+        self.emit(.playbackState)
+        return
+      }
+      self.startPlaying()
+    }
   }
 
-  func pause() {
+  func pause(counted: Bool = true) {
     update { $0.playWhenReady = false }
-    onCommand {
+    onCommand(counted) {
       self.player.pause()
       self.updateNowPlaying()
     }
   }
 
-  func stop() {
+  func stop(counted: Bool = true) {
     // JS reads "stopped" at once; the player follows on the main thread
     update { $0 = Snapshot() }
-    onCommand { self.stopNow() }
+    onCommand(counted) { self.stopNow() }
   }
 
-  // Stops and unloads (main thread)
+  // Stops and unloads (main thread). The snapshot was already reset by the
+  // caller: resetting it here would wipe a queue JS set after the stop.
   private func stopNow() {
-    update { $0 = Snapshot() }
-    do {
-      player.pause()
-      self.player.replaceCurrentItem(with: nil)
-      self.itemObservations.removeAll()
-      if let endObserver = self.endObserver {
-        NotificationCenter.default.removeObserver(endObserver)
-        self.endObserver = nil
-      }
-      MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-    }
+    unloadItem()
+    resumeAfterInterruption = false
+    MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    emit(.playbackQueueChanged)
   }
 
-  func seek(to seconds: Double) {
+  // Removes the current item and its observers (main thread)
+  private func unloadItem() {
+    player.pause()
+    player.replaceCurrentItem(with: nil)
+    itemObservations.removeAll()
+    itemObservers.forEach { NotificationCenter.default.removeObserver($0) }
+    itemObservers.removeAll()
+  }
+
+  func seek(to seconds: Double, counted: Bool = true) {
     update { $0.position = seconds }
-    onCommand {
-      self.player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600)) { [weak self] _ in
-        DispatchQueue.main.async {
-          self?.refreshSnapshot()
-          self?.updateNowPlaying()
+    onCommand(counted) {
+      self.pendingSeeks += 1
+      self.player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600)) { _ in
+        self.onMain {
+          self.pendingSeeks -= 1
           // the slider follows a seek from the lock screen too
-          self?.emit(.playbackState)
+          self.emit(.playbackState)
         }
       }
     }
@@ -411,40 +455,49 @@ final class AudioEngine {
 
   private func observe(_ item: AVPlayerItem) {
     itemObservations = [
-      item.observe(\.status, options: [.new]) { [weak self] item, _ in
+      item.observe(\.status, options: [.new]) { item, _ in
         guard item.status == .failed else { return }
-        DispatchQueue.main.async {
-          self?.update { $0.playWhenReady = false }
-          self?.emit(.playbackError, message: item.error?.localizedDescription ?? "Playback failed")
-        }
+        self.onMain { self.failed(item.error?.localizedDescription) }
       },
-      item.observe(\.duration, options: [.new]) { [weak self] _, _ in
-        DispatchQueue.main.async {
-          self?.refreshSnapshot()
-          self?.updateNowPlaying()
+      item.observe(\.duration, options: [.new]) { _, _ in
+        self.onMain {
+          self.refreshSnapshot()
+          self.updateNowPlaying()
         }
       },
     ]
-    if let endObserver = endObserver {
-      NotificationCenter.default.removeObserver(endObserver)
-    }
-    endObserver = NotificationCenter.default.addObserver(
-      forName: .AVPlayerItemDidPlayToEndTime,
-      object: item,
-      queue: .main
-    ) { [weak self] _ in
-      self?.itemEnded()
-    }
+    itemObservers.forEach { NotificationCenter.default.removeObserver($0) }
+    let center = NotificationCenter.default
+    itemObservers = [
+      center.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { _ in
+        self.itemEnded()
+      },
+      // A failure mid-stream (network lost): status stays readyToPlay
+      center.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) {
+        notification in
+        let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+        self.failed(error?.localizedDescription)
+      },
+    ]
+  }
+
+  // Playback failed: stop wanting to play and tell JS (main thread)
+  private func failed(_ message: String?) {
+    update { $0.playWhenReady = false }
+    player.pause()
+    emit(.playbackError, message: message ?? "Playback failed")
   }
 
   private func itemEnded() {
-    if repeatsTrack {
+    let state = snapshot
+    // The same item again: repeat one, or repeat queue with one track
+    if repeatsTrack || (repeatMode == 2 && state.queue.count == 1) {
       player.seek(to: .zero)
       player.playImmediately(atRate: rate)
+      updateNowPlaying()
       return
     }
     // Play on into the next track (back to the first with repeat queue)
-    let state = snapshot
     if state.currentIndex + 1 < state.queue.count {
       moveTo(index: state.currentIndex + 1)
       return
@@ -454,7 +507,6 @@ final class AudioEngine {
       return
     }
     update { $0.playWhenReady = false }
-    refreshSnapshot()
     emit(.playbackQueueEnded)
   }
 
@@ -477,21 +529,38 @@ final class AudioEngine {
       guard self.snapshot.playWhenReady else { return }
       self.update { $0.playWhenReady = false }
       self.player.pause()
-      self.updateNowPlaying()
       self.emit(.playbackState)
     }
   }
 
+  // A call or Siri: pause, and resume afterwards when iOS says to
   @objc private func audioSessionInterrupted(_ notification: Notification) {
     guard
-      let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-      let type = AVAudioSession.InterruptionType(rawValue: rawType),
-      type == .began
+      let info = notification.userInfo,
+      let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+      let type = AVAudioSession.InterruptionType(rawValue: rawType)
     else { return }
+    let rawOptions = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+    let shouldResume = AVAudioSession.InterruptionOptions(rawValue: rawOptions).contains(.shouldResume)
     onMain {
-      self.update { $0.playWhenReady = false }
-      self.player.pause()
-      self.emit(.playbackState)
+      switch type {
+      case .began:
+        self.resumeAfterInterruption = self.snapshot.playWhenReady
+        self.update { $0.playWhenReady = false }
+        self.player.pause()
+        self.emit(.playbackState)
+      case .ended:
+        guard self.resumeAfterInterruption, shouldResume, self.player.currentItem != nil else {
+          self.resumeAfterInterruption = false
+          return
+        }
+        self.resumeAfterInterruption = false
+        self.update { $0.playWhenReady = true }
+        self.startPlaying()
+        self.emit(.playbackState)
+      @unknown default:
+        break
+      }
     }
   }
 
@@ -502,15 +571,20 @@ final class AudioEngine {
       CMTimeGetSeconds(CMTimeRangeGetEnd($0.timeRangeValue))
     }
     let position = CMTimeGetSeconds(player.currentTime())
+    // A seek still running owns the position
+    let seeking = pendingSeeks > 0
     update {
-      $0.position = position.isFinite ? position : 0
+      if !seeking { $0.position = position.isFinite ? position : 0 }
       $0.duration = duration.map { $0.isNumeric ? CMTimeGetSeconds($0) : 0 } ?? 0
       $0.buffered = bufferedEnd.map { $0.isFinite ? $0 : 0 } ?? 0
       $0.buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
     }
   }
 
+  // Tells JS, and keeps Now Playing in step with what it is told (main thread)
   private func emit(_ type: PlaybackEventType, message: String? = nil) {
+    refreshSnapshot()
+    updateNowPlaying()
     let state = snapshot
     let event = PlaybackEvent(
       type: type,
@@ -525,27 +599,28 @@ final class AudioEngine {
     current.forEach { $0(event) }
   }
 
-  // MARK: - Lock screen / Control Center (background playback only)
+  // MARK: - Remote controls (headset, car, Control Center, lock screen)
 
   private func setUpRemoteCommands() {
-    guard remoteTargets.isEmpty else { return }
+    guard !remoteCommandsSet else { return }
+    remoteCommandsSet = true
     let center = MPRemoteCommandCenter.shared()
     let add: (MPRemoteCommand, @escaping (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus) -> Void = {
       command, handler in
       command.isEnabled = true
-      self.remoteTargets.append((command, command.addTarget(handler: handler)))
+      _ = command.addTarget(handler: handler)
     }
     add(center.playCommand) { [weak self] _ in
-      self?.play()
+      self?.play(counted: false)
       return .success
     }
     add(center.pauseCommand) { [weak self] _ in
-      self?.pause()
+      self?.pause(counted: false)
       return .success
     }
     add(center.togglePlayPauseCommand) { [weak self] _ in
       guard let self = self else { return .commandFailed }
-      if self.snapshot.playWhenReady { self.pause() } else { self.play() }
+      if self.snapshot.playWhenReady { self.pause(counted: false) } else { self.play(counted: false) }
       return .success
     }
     // Skip back / forward 10 seconds, the audio block's step
@@ -553,23 +628,23 @@ final class AudioEngine {
     center.skipForwardCommand.preferredIntervals = [NSNumber(value: AudioEngine.seekStep)]
     add(center.skipBackwardCommand) { [weak self] _ in
       guard let self = self else { return .commandFailed }
-      self.seek(to: max(0, self.snapshot.position - AudioEngine.seekStep))
+      self.seek(to: max(0, self.snapshot.position - AudioEngine.seekStep), counted: false)
       return .success
     }
     add(center.skipForwardCommand) { [weak self] _ in
       guard let self = self else { return .commandFailed }
       let target = self.snapshot.position + AudioEngine.seekStep
       let duration = self.snapshot.duration
-      self.seek(to: duration > 0 ? min(target, duration) : target)
+      self.seek(to: duration > 0 ? min(target, duration) : target, counted: false)
       return .success
     }
     // Next / previous track (headset double / triple press, car, lock screen)
     add(center.nextTrackCommand) { [weak self] _ in
-      self?.skipToNext()
+      self?.skipToNext(counted: false)
       return .success
     }
     add(center.previousTrackCommand) { [weak self] _ in
-      self?.skipToPrevious()
+      self?.skipToPrevious(counted: false)
       return .success
     }
     // Stop ends playback in the app too (the mini player goes away). With
@@ -581,10 +656,10 @@ final class AudioEngine {
       let listening = !self.listeners.isEmpty
       self.lock.unlock()
       if listening {
-        self.pause()
-        self.emit(.remoteStop)
+        self.pause(counted: false)
+        self.onMain { self.emit(.remoteStop) }
       } else {
-        self.stop()
+        self.stop(counted: false)
       }
       return .success
     }
@@ -592,7 +667,7 @@ final class AudioEngine {
       guard let event = event as? MPChangePlaybackPositionCommandEvent else {
         return .commandFailed
       }
-      self?.seek(to: event.positionTime)
+      self?.seek(to: event.positionTime, counted: false)
       return .success
     }
   }

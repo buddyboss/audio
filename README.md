@@ -95,7 +95,7 @@ None of these interrupt the current track.
 player.add([{id: "ep-4", url: "https://example.com/ep4.mp3", title: "Episode 4", artist: "My Podcast", loop: false}], -1); // -1: at the end
 player.remove([0]);
 player.move(1, 0);
-player.setRepeatMode(2); // 0: off, 1: repeat track, 2: repeat queue
+player.setRepeatMode(2); // 0: off, 1: repeat track, 2: repeat queue (until set, each track's `loop` decides)
 ```
 
 ### Read the state
@@ -125,6 +125,9 @@ const id = player.addEventListener((event) => {
 			break;
 		case PlaybackEventType.PlaybackQueueEnded:
 			console.log("finished");
+			break;
+		case PlaybackEventType.PlaybackQueueChanged:
+			console.log("queue:", player.queue.length, "tracks");
 			break;
 		case PlaybackEventType.PlaybackError:
 			console.log("error:", event.message);

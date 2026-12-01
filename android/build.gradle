@@ -13,8 +13,6 @@ apply plugin: "org.jetbrains.kotlin.android"
 
 apply from: "../nitrogen/generated/android/bbaudio+autolinking.gradle"
 
-apply plugin: "com.facebook.react"
-
 android {
   namespace = "com.margelo.nitro.bbaudio"
 
@@ -29,15 +27,6 @@ android {
         cppFlags "-frtti -fexceptions -Wall -fstack-protector-all"
         arguments "-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
         abiFilters (*reactNativeArchitectures())
-
-        buildTypes {
-          debug {
-            cppFlags "-O1 -g"
-          }
-          release {
-            cppFlags "-O2"
-          }
-        }
       }
     }
   }
@@ -71,21 +60,10 @@ android {
     prefab = true
   }
 
-  buildTypes {
-    release {
-      minifyEnabled = false
-    }
-  }
-
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
   }
-}
-
-repositories {
-  mavenCentral()
-  google()
 }
 
 // Same Media3 version as react-native-video (RNVideo_media3Version), so
@@ -99,7 +77,4 @@ dependencies {
   implementation "androidx.media3:media3-exoplayer:$media3Version"
   //noinspection GradleDependency
   implementation "androidx.media3:media3-session:$media3Version"
-  // The version the app already resolves
-  //noinspection GradleDependency
-  implementation "androidx.core:core-ktx:1.18.0"
 }

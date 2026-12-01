@@ -3,14 +3,15 @@ import type {HybridObject} from "react-native-nitro-modules";
 /**
  * The events, named as react-native-track-player's Event: a state change,
  * the end of the queue, a failure, a new active track (the next one
- * started, or a skip), or a stop from a remote control (notification, lock
- * screen, headset, car).
+ * started, or a skip), a queue change (set, add, remove, move, stop), or a
+ * stop from a remote control (notification, lock screen, headset, car).
  */
 export type PlaybackEventType =
 	| "playback-state"
 	| "playback-queue-ended"
 	| "playback-error"
 	| "playback-active-track-changed"
+	| "playback-queue-changed"
 	| "remote-stop";
 
 export interface PlaybackEvent {
@@ -20,9 +21,11 @@ export interface PlaybackEvent {
 	isBuffering: boolean;
 	// The error, for "playback-error"
 	message?: string;
-	// How many JS commands (load, play, pause, seek, stop) the player had
-	// applied when this was sent: an event sent before JS's latest command
-	// arrives late and must not undo it
+	// How many playback commands the player had applied when this was sent
+	// (load, setQueue, play, pause, stop, seekTo, skip, skipToNext,
+	// skipToPrevious; each call counts once, also one that changes nothing):
+	// an event sent before JS's latest command arrives late and must not undo
+	// it. Queue edits, repeat mode, rate and volume are not counted.
 	commandsApplied: number;
 }
 
@@ -90,7 +93,10 @@ export interface AudioPlayer extends HybridObject<{
 	/** Removes the tracks at `indexes` (the current one moves on). */
 	remove(indexes: number[]): void;
 	move(fromIndex: number, toIndex: number): void;
-	/** 0: off, 1: repeat the current track, 2: repeat the queue. */
+	/**
+	 * 0: off (also for tracks with `loop`), 1: repeat the current track,
+	 * 2: repeat the queue. Until it is called, each track's `loop` decides.
+	 */
 	setRepeatMode(mode: number): void;
 	play(): void;
 	pause(): void;
