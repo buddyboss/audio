@@ -24,8 +24,15 @@ const player = getAudioPlayer();
 ## Development
 
 The spec lives in `src/AudioPlayer.nitro.ts`. After changing it, regenerate
-the bindings with `npx nitrogen` (version must match the app's
-`react-native-nitro-modules`) and commit `nitrogen/generated`.
+the bindings and commit `nitrogen/generated`:
+
+```sh
+npm install
+npm run codegen
+```
+
+Keep `nitrogen` and `react-native-nitro-modules` in `devDependencies` at the
+app's `react-native-nitro-modules` version.
 
 ## Release
 
