@@ -1,0 +1,29 @@
+{
+	"cxxNamespace": [
+		"bbaudio"
+	],
+	"ios": {
+		"iosModuleName": "BBAudioPlayer"
+	},
+	"android": {
+		"androidNamespace": [
+			"bbaudio"
+		],
+		"androidCxxLibName": "bbaudio"
+	},
+	"autolinking": {
+		"AudioPlayer": {
+			"android": {
+				"language": "kotlin",
+				"implementationClassName": "HybridAudioPlayer"
+			},
+			"ios": {
+				"language": "swift",
+				"implementationClassName": "HybridAudioPlayer"
+			}
+		}
+	},
+	"ignorePaths": [
+		"node_modules"
+	]
+}

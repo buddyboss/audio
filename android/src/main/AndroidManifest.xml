@@ -1,0 +1,18 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- Background playback only (setupPlayer({backgroundPlayback: true})). Its
+             FOREGROUND_SERVICE / FOREGROUND_SERVICE_MEDIA_PLAYBACK permissions
+             are added by the app build only with background audio
+             (scripts/patches); without them it is never started. -->
+        <service
+            android:name="com.margelo.nitro.bbaudio.AudioPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+    </application>
+
+</manifest>
