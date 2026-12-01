@@ -691,17 +691,33 @@ final class AudioEngine {
     MPNowPlayingInfoCenter.default().nowPlayingInfo = info
   }
 
+  // The track's artwork, or the app icon when it has none or it fails to
+  // load: a small square on the lock screen, where the icon fits. Android
+  // has no fallback, as its media card draws artwork full-bleed. (main thread)
   private func loadArtwork(_ urlString: String?) {
-    guard backgroundPlayback, let urlString = urlString, let url = URL(string: urlString) else {
+    guard backgroundPlayback else { return }
+    guard let urlString = urlString, !urlString.isEmpty, let url = URL(string: urlString) else {
+      artwork = appIconArtwork
       return
     }
-    URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-      guard let data = data, let image = UIImage(data: data) else { return }
+    URLSession.shared.dataTask(with: url) { data, _, _ in
+      let image = data.flatMap(UIImage.init(data:))
       DispatchQueue.main.async {
-        guard let self = self, self.snapshot.source?.artwork == urlString else { return }
-        self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        guard self.snapshot.source?.artwork == urlString else { return }
+        self.artwork = image.map { image in MPMediaItemArtwork(boundsSize: image.size) { _ in image } }
+          ?? self.appIconArtwork
         self.updateNowPlaying()
       }
     }.resume()
   }
+
+  // The app icon (its largest listed file, e.g. AppIcon60x60), loaded once
+  private lazy var appIconArtwork: MPMediaItemArtwork? = {
+    let icons = Bundle.main.infoDictionary?["CFBundleIcons"] as? [String: Any]
+    let primary = icons?["CFBundlePrimaryIcon"] as? [String: Any]
+    let names = (primary?["CFBundleIconFiles"] as? [String] ?? []).reversed()
+      + [primary?["CFBundleIconName"] as? String].compactMap { $0 }
+    guard let image = names.lazy.compactMap({ UIImage(named: $0) }).first else { return nil }
+    return MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+  }()
 }

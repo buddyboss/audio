@@ -39,6 +39,9 @@ export interface Track {
 	url: string;
 	title: string;
 	artist: string;
+	// Notification / lock-screen image. iOS shows the app icon without one
+	// (or when it fails to load); Android's media card is plain then, as it
+	// draws artwork full-bleed, where an icon looks wrong
 	artwork?: string;
 	loop: boolean;
 }

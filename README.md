@@ -51,7 +51,7 @@ player.load(
 		url: "https://example.com/ep1.mp3",
 		title: "Episode 1",
 		artist: "My Podcast",
-		artwork: "https://example.com/cover.jpg",
+		artwork: "https://example.com/cover.jpg", // optional; iOS shows the app icon without it
 		loop: false,
 	},
 	0, // start position
